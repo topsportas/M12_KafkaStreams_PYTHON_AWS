@@ -678,21 +678,15 @@ The connector reads Avro files from S3 (`topics/expedia/partition=0,1,2`) and wr
 |---|---|---|
 | `date_time` | `2015-08-18 12:37:10` | `0000-00-00 00:00:00` |
 
-Connector status confirmed via REST API:
+Connector status — 3/3 tasks running:
 
-```json
-{
-  "name": "expedia",
-  "connector": { "state": "RUNNING" },
-  "tasks": [
-    { "id": 0, "state": "RUNNING" },
-    { "id": 1, "state": "RUNNING" },
-    { "id": 2, "state": "RUNNING" }
-  ]
-}
-```
+![Connector running](screenshots/Screenshot%202026-06-18%20at%2015.10.42.png)
 
 > **Note:** The connector Docker image uses `confluentinc/kafka-connect-s3-source:3.0.11` (the `2.x` series is no longer available on Confluent Hub).
+
+`expedia` topic in Control Center — 2,528,242 messages ingested, `date_time` field masked on every record:
+
+![expedia topic messages with masked date_time](screenshots/Screenshot%202026-06-18%20at%2015.10.26.png)
 
 ---
 
@@ -751,4 +745,10 @@ GROUP BY stay_category;
 
 The table updates continuously as new records stream through.
 
-To visualize in the UI: **Control Center → Cluster → ksqlDB → Flow tab**
+ksqlDB Flow — stream feeding the materialized table:
+
+![ksqlDB Flow: EXPEDIA_STREAM → HOTELS_COUNT](screenshots/Screenshot%202026-06-18%20at%2015.10.52.png)
+
+`HOTELS_COUNT` table schema in Control Center:
+
+![HOTELS_COUNT table schema](screenshots/Screenshot%202026-06-18%20at%2015.11.14.png)
