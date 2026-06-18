@@ -1,0 +1,15 @@
+# Terraform sensitive files
+terraform/terraform.tfvars
+terraform/terraform.tfstate
+terraform/terraform.tfstate.backup
+terraform/terraform.plan
+terraform/.terraform/
+terraform/.terraform.lock.hcl
+terraform/aws-source-cc.json
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
