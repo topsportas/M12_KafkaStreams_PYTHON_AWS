@@ -615,3 +615,140 @@ To remove all deployed resources, run:
     ```bash
     terraform destroy
     ```
+
+---
+
+## Homework Results
+
+### Infrastructure
+
+- **EKS Cluster**: `kafka-eks-cluster-yogk26eu`, region `us-west-1`
+- **Node type**: `t3.large` (2 node groups: 2+1 nodes)
+- **S3 Bucket**: `kafka-streams-yogk26eu`
+- **Confluent Platform**: v7.8.0 deployed via Confluent for Kubernetes operator
+
+All pods running after deployment:
+
+```
+NAME                         READY   STATUS
+connect-0                    1/1     Running
+controlcenter-0              1/1     Running
+kafka-0                      1/1     Running
+kafka-1                      1/1     Running
+kafka-2                      1/1     Running
+ksqldb-0                     1/1     Running
+schemaregistry-0             1/1     Running
+zookeeper-0                  1/1     Running
+zookeeper-1                  1/1     Running
+zookeeper-2                  1/1     Running
+kstream-app-xxx              1/1     Running
+```
+
+---
+
+### Task 3 & 4: Kafka Connect — S3 Source Connector with Data Masking
+
+The connector reads Avro files from S3 (`topics/expedia/partition=0,1,2`) and writes records to the `expedia` Kafka topic.
+
+**Connector configuration** (`terraform/aws-source-cc.json`):
+
+```json
+{
+  "name": "expedia",
+  "config": {
+    "connector.class": "io.confluent.connect.s3.source.S3SourceConnector",
+    "s3.bucket.name": "kafka-streams-yogk26eu",
+    "s3.region": "us-west-1",
+    "tasks.max": "3",
+    "format.class": "io.confluent.connect.s3.format.avro.AvroFormat",
+    "bootstrap.servers": "kafka:9071",
+    "topics": "expedia",
+    "topics.dir": "topics",
+    "transforms": "MaskDateField",
+    "transforms.MaskDateField.type": "org.apache.kafka.connect.transforms.MaskField$Value",
+    "transforms.MaskDateField.fields": "date_time",
+    "transforms.MaskDateField.replacement": "0000-00-00 00:00:00"
+  }
+}
+```
+
+**Data masking result** — the `date_time` field is masked on every record:
+
+| Field | Original value | Masked value |
+|---|---|---|
+| `date_time` | `2015-08-18 12:37:10` | `0000-00-00 00:00:00` |
+
+Connector status confirmed via REST API:
+
+```json
+{
+  "name": "expedia",
+  "connector": { "state": "RUNNING" },
+  "tasks": [
+    { "id": 0, "state": "RUNNING" },
+    { "id": 1, "state": "RUNNING" },
+    { "id": 2, "state": "RUNNING" }
+  ]
+}
+```
+
+> **Note:** The connector Docker image uses `confluentinc/kafka-connect-s3-source:3.0.11` (the `2.x` series is no longer available on Confluent Hub).
+
+---
+
+### Task 5: Kafka Streams Job
+
+The stream application (`src/main.py`) is a Faust-based Python app deployed as `kstream-app` in the cluster.
+
+**Pipeline**: `expedia` topic → calculate stay duration → assign category → `expedia_ext` topic
+
+**Stay category logic** (based on `srch_ci` and `srch_co` date fields):
+
+| Duration | Category |
+|---|---|
+| Invalid / null / ≤ 0 days | `Erroneous data` |
+| 1–4 days | `Short stay` |
+| 5–10 days | `Standard stay` |
+| 11–14 days | `Standard extended stay` |
+| 15+ days | `Long stay` |
+
+Each output record in `expedia_ext` carries all original fields plus the computed `stay_category`.
+
+---
+
+### Task 6: KSQL Data Visualization
+
+KSQL stream and table created on top of `expedia_ext`:
+
+```sql
+CREATE STREAM expedia_stream (
+    id BIGINT,
+    hotel_id BIGINT,
+    stay_category VARCHAR
+) WITH (
+    KAFKA_TOPIC='expedia_ext',
+    VALUE_FORMAT='JSON'
+);
+
+CREATE TABLE hotels_count AS
+SELECT
+    stay_category,
+    COUNT(hotel_id)          AS hotels_amount,
+    COUNT_DISTINCT(hotel_id) AS distinct_hotels
+FROM expedia_stream
+GROUP BY stay_category;
+```
+
+**Query results** (`SELECT stay_category, hotels_amount, distinct_hotels FROM hotels_count`):
+
+| stay_category | hotels_amount (total) | distinct_hotels |
+|---|---|---|
+| Short stay | 21,701 | 2,486 |
+| Standard stay | 2,388 | 1,539 |
+| Standard extended stay | 147 | 143 |
+| Long stay | 69 | 65 |
+| Erroneous data | 43 | 43 |
+
+The table updates continuously as new records stream through.
+
+To visualize in the UI: **Control Center → Cluster → ksqlDB → Flow tab**
